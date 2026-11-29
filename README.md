@@ -170,6 +170,36 @@ Developer Mode apps.
 - Don't run this together with Clean Your TV's Home Helper: both would react
   to the Home button.
 
+## Optional: start the TV in your home app
+
+With the TV set to start with the **last input used**, you can register your
+home app as a TV input, so a full boot opens it straight away (if it was the
+last thing you used), without waiting for Home Helper. Run these in a terminal
+on the TV, for example the Terminal in webOS Dev Manager.
+
+Register:
+
+```
+luna-send-pub -n 1 luna://com.webos.service.eim/addDevice '{"appId":"<selected app ID>","pigImage":"","mvpdIcon":""}'
+```
+
+Unregister:
+
+```
+luna-send-pub -n 1 luna://com.webos.service.eim/deleteDevice '{"appId":"<selected app ID>"}'
+```
+
+The app ID is shown under each app's name in **Home Helper Settings**. For
+example, for Hearth:
+
+```
+luna-send-pub -n 1 luna://com.webos.service.eim/addDevice '{"appId":"tld.my.customlauncher","pigImage":"","mvpdIcon":""}'
+luna-send-pub -n 1 luna://com.webos.service.eim/deleteDevice '{"appId":"tld.my.customlauncher"}'
+```
+
+Your home app then also appears in the TV's list of inputs. Unregister it
+before uninstalling that app or choosing a different home app.
+
 ## Known issues
 
 - Without **Quick Start+**, every power-on is a full boot, and Home Helper starts about 30 to 45 seconds after the TV does: webOS only runs Developer Mode apps' startup tasks some time after booting. With **Quick Start+** on and power saving **auto power-off timer** off, Home Helper keeps running in standby and is ready instantly.
