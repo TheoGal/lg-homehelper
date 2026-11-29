@@ -192,8 +192,15 @@ luna-send-pub -n 1 luna://com.webos.service.eim/deleteDevice '{"appId":"<selecte
 The app ID is shown under each app's name in **Home Helper Settings**. For
 example, for Hearth:
 
+Register:
+
 ```
 luna-send-pub -n 1 luna://com.webos.service.eim/addDevice '{"appId":"tld.my.customlauncher","pigImage":"","mvpdIcon":""}'
+```
+
+Unregister:
+
+```
 luna-send-pub -n 1 luna://com.webos.service.eim/deleteDevice '{"appId":"tld.my.customlauncher"}'
 ```
 
