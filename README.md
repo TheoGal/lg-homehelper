@@ -11,7 +11,7 @@ Inspired by and based on the Home Helper from
 turn builds on [webos-vibehack](https://github.com/OmkarK97/webos-vibehack).
 See [Credits](#credits).
 
-The app is vibe-coded and tested on a C3 with 43.91.26 firmware, webOS 26 and [Hearth](https://github.com/rudra-avatar/Hearth)
+The app is vibe-coded and tested on a C3 with 43.21.96 and 43.22.04 firmwares, webOS 26 and [Hearth](https://github.com/rudra-avatar/Hearth)
 as a launcher. 
 
 ## Install
