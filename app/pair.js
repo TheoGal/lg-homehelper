@@ -16,15 +16,15 @@ var PERMISSIONS = [
   'READ_INSTALLED_APPS',
   'READ_INPUT_DEVICE_LIST'
 ];
-function atomic(path, text, mode, gid) {
+// Write a staging file, then rename it into place straight away. Permissions
+// are only adjusted afterwards, as a best effort: on some firmware (a 2022 TV,
+// 04.60.92) the process stalled right after writing the staging file, so the
+// key never became ssap-key.json. The group is left alone: Home Helper's
+// startup checks fix the key file's ownership and mode anyway.
+function atomic(path, text, mode) {
   var staging = path + '.' + process.pid + '.tmp';
   try {
     fs.writeFileSync(staging, text, { mode: mode });
-    if (gid !== undefined)
-      try {
-        fs.chownSync(staging, -1, gid);
-      } catch (ignore) {}
-    fs.chmodSync(staging, mode);
     fs.renameSync(staging, path);
   } catch (e) {
     try {
@@ -32,6 +32,9 @@ function atomic(path, text, mode, gid) {
     } catch (ignore) {}
     throw e;
   }
+  try {
+    fs.chmodSync(path, mode);
+  } catch (ignore) {}
 }
 function addresses() {
   var list = [],
@@ -50,7 +53,6 @@ function addresses() {
 }
 module.exports = function (data, done, sharedDirectory) {
   var keyPath = data + '/ssap-key.json',
-    gid,
     finished = false,
     socket = null,
     timer;
@@ -72,7 +74,6 @@ module.exports = function (data, done, sharedDirectory) {
     done(state === 'paired' || state === 'already-paired');
   }
   try {
-    gid = fs.statSync(data).gid;
     var existing = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     if (existing && typeof existing.key === 'string' && existing.key) {
       finish('already-paired');
@@ -143,8 +144,8 @@ module.exports = function (data, done, sharedDirectory) {
       return;
     }
     try {
-      // 0640 in the state directory's group: what state-permissions expects.
-      atomic(keyPath, JSON.stringify({ key: key }), 416, gid);
+      // 0640: what state-permissions expects.
+      atomic(keyPath, JSON.stringify({ key: key }), 416);
       finish('paired');
     } catch (e) {
       finish('failed', 'write');
