@@ -28,6 +28,7 @@ require('../app/pair')(dir, (ok) => {
   assert.deepEqual(fs.readdirSync(dir), ['ssap-key.json'], 'no staging file left');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'ssap-key.json'), 'utf8')), { key: 'abc123' });
   assert.equal(fs.statSync(path.join(dir, 'ssap-key.json')).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(path.join(dir, 'ssap-key.json')).gid, fs.statSync(dir).gid, 'in the state folder group');
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('ok pair save');
 }, dir);

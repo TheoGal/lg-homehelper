@@ -16,12 +16,12 @@ var PERMISSIONS = [
   'READ_INSTALLED_APPS',
   'READ_INPUT_DEVICE_LIST'
 ];
-// Write a staging file, then rename it into place straight away. Permissions
-// are only adjusted afterwards, as a best effort: on some firmware (a 2022 TV,
-// 04.60.92) the process stalled right after writing the staging file, so the
-// key never became ssap-key.json. The group is left alone: Home Helper's
-// startup checks fix the key file's ownership and mode anyway.
-function atomic(path, text, mode) {
+// Write a staging file, then rename it into place straight away. The group
+// and mode are only adjusted afterwards, each as a best effort: on some
+// firmware (a 2022 TV, 04.60.92) the process stalled right after writing the
+// staging file, so the key never became ssap-key.json. The end result on
+// firmware where every step works is the same as before.
+function atomic(path, text, mode, gid) {
   var staging = path + '.' + process.pid + '.tmp';
   try {
     fs.writeFileSync(staging, text, { mode: mode });
@@ -32,6 +32,10 @@ function atomic(path, text, mode) {
     } catch (ignore) {}
     throw e;
   }
+  if (gid !== undefined)
+    try {
+      fs.chownSync(path, -1, gid);
+    } catch (ignore) {}
   try {
     fs.chmodSync(path, mode);
   } catch (ignore) {}
@@ -53,6 +57,7 @@ function addresses() {
 }
 module.exports = function (data, done, sharedDirectory) {
   var keyPath = data + '/ssap-key.json',
+    gid,
     finished = false,
     socket = null,
     timer;
@@ -74,6 +79,7 @@ module.exports = function (data, done, sharedDirectory) {
     done(state === 'paired' || state === 'already-paired');
   }
   try {
+    gid = fs.statSync(data).gid;
     var existing = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     if (existing && typeof existing.key === 'string' && existing.key) {
       finish('already-paired');
@@ -144,8 +150,8 @@ module.exports = function (data, done, sharedDirectory) {
       return;
     }
     try {
-      // 0640: what state-permissions expects.
-      atomic(keyPath, JSON.stringify({ key: key }), 416);
+      // 0640 in the state directory's group: what state-permissions expects.
+      atomic(keyPath, JSON.stringify({ key: key }), 416, gid);
       finish('paired');
     } catch (e) {
       finish('failed', 'write');
