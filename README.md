@@ -1,4 +1,7 @@
-<p align="center"><img src="docs/icon.png" alt="Home Helper icon" width="128"></p>
+<p align="center"><img src="docs/icon.png" alt="Home Helper icon" width="128"><br /><br />
+  <a href="https://tolgakurtuluss.github.io/awesome-webos/"><img src="https://img.shields.io/badge/Available_on-Awesome_webOS-fc60a8?style=flat-square&logo=awesomelists&logoColor=white" alt="Available on Awesome webOS"></a>
+
+</p>
 
 <h1 align="center">Home Helper</h1>
 
