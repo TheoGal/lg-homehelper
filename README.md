@@ -173,6 +173,8 @@ Developer Mode apps.
   newer models); Home Helper doesn't act on it.
 - Works with the Magic Remote. A basic IR remote also works, with a short
   flash of LG Home before your app opens.
+- Don't run this together with Clean Your TV's Home Helper: both would react
+  to the Home button.
 
 ## Optional: start the TV in your home app
 
