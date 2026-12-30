@@ -27,6 +27,9 @@ You need a TV with **Developer Mode** on, and **BOTH** packages from the
 | `io.github.theogal.homehelper_1.2.2_arm.ipk` | **Home Helper**: the background helper that catches the Home button |
 | `io.github.theogal.homehelper.settings_1.2.2_all.ipk` | **Home Helper Settings**: start the helper and pick the app |
 
+**Uninstall any other Home button helper first, such as Clean Your TV's Home
+Helper: only one can control the remote.**
+
 **With webOS Dev Manager** (easiest): install
 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) on your
 computer, add your TV, then open its Apps page and install both .ipk files.
