@@ -60,7 +60,12 @@ static int scenario,grabbed,held,input_event,fault,cleanup_mode,release_checks;
 static char recorded_stop_path[1100];
 static int suspend_hint,suspend_cancel,suspend_expired,power_polls,suspend_stop;
 static int released,ungrabbed,closed_input,closed_output,blocked_marker,watchdog_marker;
-static int fake_open(const char*p,int flags,...){(void)flags;if(strstr(p,"relay.lock"))return 3;if(strstr(p,"/watchdog")){watchdog_marker++;return 4;}if(strstr(p,"/blocked")){blocked_marker++;return 4;}if(strstr(p,"event0"))return 10;if(strstr(p,"event1"))return 11;errno=ENOENT;return -1;}
+static int fake_open(const char*p,int flags,...){(void)flags;if(strstr(p,"relay.lock"))return 3;if(strstr(p,"/watchdog")){watchdog_marker++;return 4;}if(strstr(p,"/blocked")){blocked_marker++;return 4;}
+ /* IR rescans open new descriptors while the original pair is grabbed. */
+ if(!strcmp(p,"/dev/input/event0"))return grabbed?20:10;
+ if(!strcmp(p,"/dev/input/event1"))return grabbed?21:11;
+ errno=ENOENT;return -1;
+}
 static int fake_close(int fd){if(fd==10&&grabbed){closed_input++;if((fault==4||fault==7)){errno=EIO;return -1;}}if(fd==11&&(grabbed||cleanup_mode)){closed_output++;if(output_fault==6)break_output();if((fault==5||fault==7||fault==10)){errno=EIO;return -1;}}return 0;}
 static int fake_flock(int fd,int flags){(void)fd;(void)flags;return 0;}
 static int fake_clock(clockid_t id,struct timespec*t){(void)id;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
@@ -68,7 +73,7 @@ static int fake_ioctl(int fd,unsigned long request,...){
  va_list args;va_start(args,request);
  if(request==GRAB){int on=va_arg(args,int);if(on){grabbed=1;held=1;if(scenario==6)new_generation();if(output_fault==1||output_fault==2)break_output();}else{assert(release_checks);ungrabbed++;if(fault==3||fault==7||fault>=8){va_end(args);errno=(fault==8||fault==11)?ENODEV:EIO;return -1;}}va_end(args);return 0;}
  void*b=va_arg(args,void*);va_end(args);
- if(request==NAME(256)){strcpy(b,fd==10?"LGE M-RCU - Builtin [0]":"LGE M-RCU - Builtin [1]");return 0;}
+ if(request==NAME(256)){strcpy(b,(fd==10||fd==20)?"LGE M-RCU - Builtin [0]":"LGE M-RCU - Builtin [1]");return 0;}
  if(request==KEYSTATE(256)){memset(b,0,256);if(scenario==5&&fd==10&&!now)((unsigned char*)b)[1]=1;if(fd==11&&(grabbed||cleanup_mode)){release_checks++;if(fault==11)raise(SIGTERM);if(fault==1||fault==7||fault>=8){errno=ENODEV;return -1;}}if(held&&fd==11)((unsigned char*)b)[103/8]|=1<<(103%8);return 0;}
  if(request==_IOR('E',0x40,int[6])||request==_IOR('E',0x41,int[6])){memset(b,0,sizeof(int)*6);return 0;}
  memset(b,0,256);return 0;
