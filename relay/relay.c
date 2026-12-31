@@ -102,6 +102,7 @@ int main(int argc,char**argv){
  /* Optional standard IR remote: read-only, never grabbed or re-emitted, so webOS still
   * receives every IR key. A short Home is reported as IRHOME; triple Home releases. */
  int ir=find_device("LGE RCU",O_RDONLY);if(output_failed)return 30;
+ uint64_t retry_ir=ir<0?ms()+1000:0;
  startup_in=in;startup_out=out;startup_ack=ms();
  int startup_reason=wait_for_release(ms,startup_keys,startup_pump);
  if(startup_reason){if(!generation_current()){generation_cancelled=1;latch_stop(29);}if(startup_reason==14)report("FAIL source-held\n");if(startup_reason==16)report("FAIL destination-busy\n");return startup_reason;}
@@ -110,13 +111,23 @@ int main(int argc,char**argv){
  struct filter f={0},irf={0};static struct keymap km;memset(&km,0,sizeof km);uint64_t last=ms(),irDown=0;int reason=0,irSyncLost=0;struct pollfd p[3]={{in,POLLIN,0},{0,POLLIN,0},{ir,POLLIN,0}};
  if(!generation_current()){reason=29;generation_cancelled=1;}else report("READY\n");
  while(!generation_cancelled&&!stop&&!output_failed){if(!generation_current()){reason=29;generation_cancelled=1;break;}uint64_t now=ms();if(now-last>2000){reason=20;break;}(void)filter_timeout(&f,now);
+ /* Only the passive reader needs rediscovery. Keep pumping stdin and
+  * the grabbed Magic Remote between attempts, including on IR-less TVs. */
+ if(!stop&&p[2].fd<0&&now>=retry_ir){
+  p[2].fd=find_device("LGE RCU",O_RDONLY);
+  if(output_failed)break;
+  if(p[2].fd<0)retry_ir=ms()+1000;
+ }
  int r=poll(p,3,50);if(r<0){if(errno==EINTR)continue;reason=23;break;}
  if(!generation_current()){reason=29;generation_cancelled=1;break;}
  if(p[1].revents&(POLLHUP|POLLERR)){reason=24;break;}
  if(p[1].revents&POLLIN){char b[64];ssize_t n=read(0,b,sizeof b);if(n<=0){reason=24;break;}last=ms();for(int i=0;i<n;i++){if(b[i]=='D'){f.disabled=irf.disabled=1;f.home=irf.home=0;f.count=irf.count=0;irDown=0;}if(b[i]=='E'){f.disabled=irf.disabled=0;f.home=irf.home=0;f.count=irf.count=0;irDown=0;}power_command(b[i]);keymap_command(&km,b[i]);if(b[i]=='Q')stop=1;if(b[i]=='S')raise(SIGSTOP);}if(report("P\n")<0)break;}
  /* Losing the IR source only disables IR Home; M-RCU keeps working. */
- if(p[2].fd>=0&&p[2].revents&(POLLHUP|POLLERR|POLLNVAL)){close(p[2].fd);p[2].fd=-1;if(report("IR_LOST\n")<0)break;}
- else if(p[2].fd>=0&&p[2].revents&POLLIN){struct ev e[64];ssize_t n=read(p[2].fd,e,sizeof e);
+ int lost_ir=p[2].fd>=0&&(p[2].revents&(POLLHUP|POLLERR|POLLNVAL));
+ if(!lost_ir&&p[2].fd>=0&&(p[2].revents&POLLIN)){
+  struct ev e[64];
+  ssize_t n=read(p[2].fd,e,sizeof e);
+  lost_ir=n==0||(n<0&&(errno==ENODEV||errno==ENXIO||errno==EIO));
   if(n>0&&n%sizeof e[0]==0)for(int i=0;i<n/(int)sizeof e[0];i++){
    if(!generation_current()){reason=29;generation_cancelled=1;break;}
    /* Overflow invalidates this passive source, not the grabbed M-RCU path.
@@ -131,6 +142,18 @@ int main(int argc,char**argv){
    else if(e[i].value==0&&irDown){int tap=t-irDown<IR_LONG_PRESS_MS;irDown=0;if(tap&&!irf.disabled&&report("IRHOME\n")<0)break;}
   }
   if(generation_cancelled||stop||output_failed)break;
+ }
+ if(lost_ir){
+  close(p[2].fd);
+  p[2].fd=-1;
+  retry_ir=ms()+1000;
+  /* A replacement device cannot finish an old press or triple. Only
+   * the controller's current Home preference survives device loss. */
+  memset(&irf,0,sizeof irf);
+  irf.disabled=f.disabled;
+  irDown=0;
+  irSyncLost=0;
+  if(report("IR_LOST\n")<0)break;
  }
  if(p[0].revents&(POLLHUP|POLLERR)){reason=25;break;}
  if(p[0].revents&POLLIN){struct ev e[64];ssize_t n=read(in,e,sizeof e);if(n<0&&errno==EAGAIN)continue;if(n<=0||n%sizeof e[0]){reason=26;break;}for(int i=0;i<n/(int)sizeof e[0];i++){if(!generation_current()){reason=29;generation_cancelled=1;break;}/* App buttons: a learned or mapped press is reported and never reaches webOS. */
