@@ -42,6 +42,42 @@ static int report(const char *format,...){
 }
 static void stopped(int n){(void)n;stop=1;}
 static uint64_t ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+/* evdev may use either clock. Compare edges in their original domain.
+ * Zero stamps on older devices retain receipt timing. Never combine clocks
+ * within a gesture or use a stale event to complete an emergency sequence. */
+enum event_clock { INVALID_TIME, RECEIPT, MONOTONIC_TIME, WALL_TIME };
+static enum event_clock event_time(const struct ev *e,uint64_t *stamp,uint64_t now){
+ if(!e->sec&&!e->usec){*stamp=now;return RECEIPT;}
+ if(e->usec>=1000000)return INVALID_TIME;
+ *stamp=(uint64_t)e->sec*1000+e->usec/1000;
+ if(*stamp<=now&&now-*stamp<=2000)return MONOTONIC_TIME;
+ struct timespec wall;
+ if(clock_gettime(CLOCK_REALTIME,&wall))return INVALID_TIME;
+ now=(uint64_t)wall.tv_sec*1000+wall.tv_nsec/1000000;
+ return *stamp<=now&&now-*stamp<=2000?WALL_TIME:INVALID_TIME;
+}
+
+static int timed_home(struct filter *f,enum event_clock *clock,const struct ev *e,uint64_t *ir_down,uint64_t received){
+ /* Unrelated key downs still interrupt a triple. Cursor notifications and
+  * unrelated releases must not advance the clock between queued edges. */
+ if(e->type!=1||e->code!=773)return filter_event(f,e,f->last);
+ uint64_t t;
+ enum event_clock source=event_time(e,&t,received);
+ if(source==INVALID_TIME||source!=*clock||t<f->last){
+  f->count=f->short_press=0;
+  if(ir_down){
+   *ir_down=0;
+   f->home=0;
+  }
+  *clock=source;
+  /* Keep the Magic DOWN action even without a usable gesture timestamp. */
+  if(source==INVALID_TIME){
+   if(ir_down)return DROP;
+   t=received;
+  }
+ }
+ return filter_event(f,e,t);
+}
 static int find_device(const char *wanted,int flags){for(int i=0;i<32;i++){char p[64],name[256]={0};snprintf(p,sizeof p,"/dev/input/event%d",i);int fd=open(p,flags|O_NONBLOCK|O_CLOEXEC);if(fd<0)continue;if(ioctl(fd,NAME(sizeof name),name)>=0&&!strcmp(name,wanted)){report("DEVICE %s %s\n",p,name);return fd;}close(fd);}return -1;}
 static int release_keys(int out){unsigned char bits[256]={0};if(ioctl(out,KEYSTATE(sizeof bits),bits)<0)return -1;for(int k=1;k<2048;k++)if(bits[k/8]&(1<<(k%8))){struct ev e[2]={{0,0,1,k,0},{0,0,0,0,0}};if(write(out,e,sizeof e)!=sizeof e)return -1;}return 0;}
 static void latch_stop(int reason){if(!generation_cancelled&&reason!=20)(void)cytv_generation_publish();const char *latch=reason==20?"/media/developer/apps/usr/palm/applications/io.github.theogal.homehelper/state/watchdog":"/media/developer/apps/usr/palm/applications/io.github.theogal.homehelper/state/blocked";int flag=open(latch,O_WRONLY|O_CREAT|O_TRUNC,0644);if(flag>=0){write(flag,"stopped",7);close(flag);}}
@@ -102,42 +138,68 @@ int main(int argc,char**argv){
  /* Optional standard IR remote: read-only, never grabbed or re-emitted, so webOS still
   * receives every IR key. A short Home is reported as IRHOME; triple Home releases. */
  int ir=find_device("LGE RCU",O_RDONLY);if(output_failed)return 30;
+ uint64_t retry_ir=ir<0?ms()+1000:0;
  startup_in=in;startup_out=out;startup_ack=ms();
  int startup_reason=wait_for_release(ms,startup_keys,startup_pump);
  if(startup_reason){if(!generation_current()){generation_cancelled=1;latch_stop(29);}if(startup_reason==14)report("FAIL source-held\n");if(startup_reason==16)report("FAIL destination-busy\n");return startup_reason;}
  if(!generation_current()){generation_cancelled=1;latch_stop(29);close(in);close(out);if(ir>=0)close(ir);return 29;}
  if(ioctl(in,GRAB,1)<0){report("FAIL grab\n");return 17;}
+ enum event_clock magic_clock=INVALID_TIME,ir_clock=INVALID_TIME;
  struct filter f={0},irf={0};static struct keymap km;memset(&km,0,sizeof km);uint64_t last=ms(),irDown=0;int reason=0,irSyncLost=0;struct pollfd p[3]={{in,POLLIN,0},{0,POLLIN,0},{ir,POLLIN,0}};
  if(!generation_current()){reason=29;generation_cancelled=1;}else report("READY\n");
  while(!generation_cancelled&&!stop&&!output_failed){if(!generation_current()){reason=29;generation_cancelled=1;break;}uint64_t now=ms();if(now-last>2000){reason=20;break;}(void)filter_timeout(&f,now);
+ /* Only the passive reader needs rediscovery. Keep pumping stdin and
+  * the grabbed Magic Remote between attempts, including on IR-less TVs. */
+ if(!stop&&p[2].fd<0&&now>=retry_ir){
+  p[2].fd=find_device("LGE RCU",O_RDONLY);
+  if(output_failed)break;
+  if(p[2].fd<0)retry_ir=ms()+1000;
+ }
  int r=poll(p,3,50);if(r<0){if(errno==EINTR)continue;reason=23;break;}
  if(!generation_current()){reason=29;generation_cancelled=1;break;}
  if(p[1].revents&(POLLHUP|POLLERR)){reason=24;break;}
  if(p[1].revents&POLLIN){char b[64];ssize_t n=read(0,b,sizeof b);if(n<=0){reason=24;break;}last=ms();for(int i=0;i<n;i++){if(b[i]=='D'){f.disabled=irf.disabled=1;f.home=irf.home=0;f.count=irf.count=0;irDown=0;}if(b[i]=='E'){f.disabled=irf.disabled=0;f.home=irf.home=0;f.count=irf.count=0;irDown=0;}power_command(b[i]);keymap_command(&km,b[i]);if(b[i]=='Q')stop=1;if(b[i]=='S')raise(SIGSTOP);}if(report("P\n")<0)break;}
+ uint64_t received=0;
  /* Losing the IR source only disables IR Home; M-RCU keeps working. */
- if(p[2].fd>=0&&p[2].revents&(POLLHUP|POLLERR|POLLNVAL)){close(p[2].fd);p[2].fd=-1;if(report("IR_LOST\n")<0)break;}
- else if(p[2].fd>=0&&p[2].revents&POLLIN){struct ev e[64];ssize_t n=read(p[2].fd,e,sizeof e);
+ int lost_ir=p[2].fd>=0&&(p[2].revents&(POLLHUP|POLLERR|POLLNVAL));
+ if(!lost_ir&&p[2].fd>=0&&(p[2].revents&POLLIN)){
+  struct ev e[64];
+  ssize_t n=read(p[2].fd,e,sizeof e);
+  lost_ir=n==0||(n<0&&(errno==ENODEV||errno==ENXIO||errno==EIO));
   if(n>0&&n%sizeof e[0]==0)for(int i=0;i<n/(int)sizeof e[0];i++){
    if(!generation_current()){reason=29;generation_cancelled=1;break;}
+   if(i==0)received=ms(); /* One receipt time per successful batch. */
    /* Overflow invalidates this passive source, not the grabbed M-RCU path.
     * Discard events through SYN_REPORT and require a new complete press. */
    if(e[i].type==0&&e[i].code==3){irf.home=irf.short_press=irf.count=0;irDown=0;irSyncLost=1;continue;}
    if(irSyncLost){if(e[i].type==0&&e[i].code==0)irSyncLost=0;continue;}
    if(e[i].type!=1)continue;
-   uint64_t t=ms();
-   if(filter_event(&irf,e+i,t)==RELEASE){reason=27;stop=1;break;}
-   if(e[i].code!=773)continue;
+   if(timed_home(&irf,&ir_clock,e+i,&irDown,received)==RELEASE){reason=27;stop=1;break;}
+   if(e[i].code!=773||ir_clock==INVALID_TIME)continue;
+   uint64_t t=irf.last;
    if(e[i].value==1&&!irDown)irDown=t;
-   else if(e[i].value==0&&irDown){int tap=t-irDown<IR_LONG_PRESS_MS;irDown=0;if(tap&&!irf.disabled&&report("IRHOME\n")<0)break;}
+   else if(e[i].value==0&&irDown){int tap=t>irDown&&t-irDown<IR_LONG_PRESS_MS;irDown=0;if(tap&&!irf.disabled&&report("IRHOME\n")<0)break;}
   }
   if(generation_cancelled||stop||output_failed)break;
+ }
+ if(lost_ir){
+  close(p[2].fd);
+  p[2].fd=-1;
+  retry_ir=ms()+1000;
+  /* A replacement device cannot finish an old press or triple. Only
+   * the controller's current Home preference survives device loss. */
+  memset(&irf,0,sizeof irf);
+  irf.disabled=f.disabled;
+  irDown=0;
+  irSyncLost=0;
+  if(report("IR_LOST\n")<0)break;
  }
  if(p[0].revents&(POLLHUP|POLLERR)){reason=25;break;}
  if(p[0].revents&POLLIN){struct ev e[64];ssize_t n=read(in,e,sizeof e);if(n<0&&errno==EAGAIN)continue;if(n<=0||n%sizeof e[0]){reason=26;break;}for(int i=0;i<n/(int)sizeof e[0];i++){if(!generation_current()){reason=29;generation_cancelled=1;break;}/* App buttons: a learned or mapped press is reported and never reaches webOS. */
 int k=keymap_event(&km,e+i);if(k==KM_LEARNED){if(report("LEARN %u\n",(unsigned)e[i].code)<0)break;continue;}if(k==KM_MAPPED){if(report("KEY %u\n",(unsigned)e[i].code)<0)break;continue;}if(k==KM_DROP)continue;
 /* Observe Back without consuming or changing its events. */
 if(e[i].type==1&&e[i].code==412){if(e[i].value==1)report("BACK_DOWN\n");if(e[i].value==0)report("BACK_UP\n");if(output_failed)break;}
-int a=filter_event(&f,e+i,ms());if(a==RELEASE){reason=27;stop=1;break;}if(!generation_current()){reason=29;generation_cancelled=1;break;}if(a==OPEN_HOME){if(report("HOME\n")<0)break;continue;}if(a==DROP)continue;if(write(out,e+i,sizeof e[i])!=sizeof e[i]){reason=28;stop=1;break;}}}
+int a=timed_home(&f,&magic_clock,e+i,NULL,ms());if(a==RELEASE){reason=27;stop=1;break;}if(!generation_current()){reason=29;generation_cancelled=1;break;}if(a==OPEN_HOME){if(report("HOME\n")<0)break;continue;}if(a==DROP)continue;if(write(out,e+i,sizeof e[i])!=sizeof e[i]){reason=28;stop=1;break;}}}
  }
  if(output_failed)reason=30;
  if(stop&&reason==25)reason=0;
